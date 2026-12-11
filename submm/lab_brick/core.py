@@ -1,5 +1,7 @@
 import usb.core #pip install pyusb
+import usb.util
 import threading
+import atexit
 from datetime import datetime
 import sys
 import numpy as np
@@ -158,16 +160,32 @@ class Attenuator(object):
 		
 
 		self.spawn_read_thread(debug)
+		# stop the read thread and release the USB device before python tears down libusb,
+		# otherwise the read thread is left inside libusb at exit and python segfaults
+		atexit.register(self.close)
 
 		assert self.connected == True
 
 	def spawn_read_thread(self, debug=False):
 		"""	Spawn the thread to get responses from the lab brick """
-		
+
+		self.__stop_event = threading.Event()
 		self.__read_thread = threading.Thread(target=self.read_data, args=(debug,))
 		self.__read_thread.daemon = True
 		self.__read_thread.start()
-	
+
+	def close(self):
+		"""	Stop the read thread and release the USB device. Safe to call more than once. """
+		stop_event = getattr(self, '_Attenuator__stop_event', None)
+		if stop_event is not None:
+			stop_event.set()
+		if self.__read_thread:
+			self.__read_thread.join(timeout=2)
+			self.__read_thread = False
+		if self.__dev:
+			usb.util.dispose_resources(self.__dev)
+		self.connected = False
+
 	def get_serial_number(self):
 		"""	Get the serial number of the connected device """
 		return self.__dev.serial_number
@@ -180,9 +198,10 @@ class Attenuator(object):
 	
 		data = None
 
-		while True:
+		while not self.__stop_event.is_set():
 			try:
-				data = self.__read_endpoint.read(8)
+				# short timeout so the thread notices close() quickly
+				data = self.__read_endpoint.read(8, timeout=100)
 								
 				status_byte = data[0]
 		
