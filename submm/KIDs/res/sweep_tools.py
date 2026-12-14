@@ -548,17 +548,12 @@ class InteractivePlot(object):
         if self.retune:
             instructions.extend([('down-arrow', 'change look around points down', 'yellow'),
                                  ('up-arrow', 'change look around points up', 'blue')])
-            if platform.system() == 'Darwin':
-                instructions.extend([("Hold any letter a key and right click on the magnitude plot",
-                                      "to override tone position", 'black')])
-            else:
-                instructions.extend([("Hold 'shift' and right click on the magnitude plot",
-                                      "to override tone position", 'black')])
+            instructions.extend([("double-click", "on the magnitude or IQ plot to override tone position", 'black')])
         if self.combined_data is not None:
             flag_type = self.flags_types[self.flag_type_index]
             instructions.extend([('down-arrow', 'change y-data type', 'yellow'),
                                  ('up-arrow', 'change y-data type', 'blue'),
-                                 ('double-click', 'go to the resonator index', 'black'),
+                                 ('double-click', 'on this plot to go to the resonator index', 'black'),
                                   ('Y-key', 'change y limits', 'purple')   ])
             if self.lasso_mode:
                 instructions.extend([('Enter-Key', f'Stage Lassoed, flag: {flag_type}', 'red'),
@@ -816,50 +811,43 @@ class InteractivePlot(object):
                 self.shift_is_held = False
 
     def onClick(self, event):
-        if self.combined_data is not None:
-            if event.dblclick:
-                # get the radius of each point from the click
-                x_data_coords = self.res_indexes - event.xdata
-                x_data_min, x_dat_max = self.ax_combined.get_xlim()
-                x_data_range = x_dat_max - x_data_min
-                x_norm_coords = x_data_coords / x_data_range
-                x_yratio_coords = x_norm_coords * self.combined_x_width_over_y_height
-                y_data_coords = self.combined_values_this_index - event.ydata
-                y_data_min, y_dat_max = self.ax_combined.get_ylim()
-                y_data_range = y_dat_max - y_data_min
-                y_norm_coords = y_data_coords / y_data_range
-                radius_array = np.sqrt(x_yratio_coords ** 2 + y_norm_coords ** 2)
-                self.plot_index = self.res_indexes[np.argmin(radius_array)]
-                self.refresh_plot(autoscale=False)
-                return
-            elif event.button == 3:
-                if self.shift_is_held:
-                    if self.verbose:
-                        print("overriding point selection", event.xdata)
-                        # print(self.chan_freqs[:,self.plot_index][50])
-                        # print((self.res_index_override == self.plot_index).any())
-                    if (self.res_index_override == self.plot_index).any():
-                        replace_index = np.argwhere(
-                        self.res_index_override == self.plot_index)[0][0]
-                        new_freq = np.argmin(
-                        np.abs(event.xdata - self.chan_freqs[:, self.plot_index] / 10 ** 6))
-                        self.override_freq_index[replace_index] = np.int(new_freq)
-
-                    else:
-                        self.res_index_override = np.append(
-                            self.res_index_override, np.int(np.asarray(self.plot_index)))
-                        # if self.verbose:
-                        #     print(self.res_index_override)
-                        new_freq = np.argmin(
-                        np.abs(event.xdata - self.chan_freqs[:, self.plot_index] / 10 ** 6))
-                        # if self.verbose:
-                        #     print("new index is ",new_freq)
-                        self.override_freq_index = np.append(
-                        self.override_freq_index, np.int(np.asarray(new_freq)))
-                        # if self.verbose:
-                        #     print(self.override_freq_index)
-                self.update_min_index()
-                self.refresh_plot()
+        if not event.dblclick or event.xdata is None or event.ydata is None:
+            return
+        if self.combined_data is not None and event.inaxes is self.ax_combined:
+            # go to the resonator closest to the click: get the radius of each point from the click
+            x_data_coords = self.res_indexes - event.xdata
+            x_data_min, x_dat_max = self.ax_combined.get_xlim()
+            x_data_range = x_dat_max - x_data_min
+            x_norm_coords = x_data_coords / x_data_range
+            x_yratio_coords = x_norm_coords * self.combined_x_width_over_y_height
+            y_data_coords = self.combined_values_this_index - event.ydata
+            y_data_min, y_dat_max = self.ax_combined.get_ylim()
+            y_data_range = y_dat_max - y_data_min
+            y_norm_coords = y_data_coords / y_data_range
+            radius_array = np.sqrt(x_yratio_coords ** 2 + y_norm_coords ** 2)
+            self.plot_index = self.res_indexes[np.argmin(radius_array)]
+            self.refresh_plot(autoscale=False)
+        elif self.retune and event.inaxes in (self.ax_mag, self.ax_iq):
+            # override the tone position with the sweep point closest to the click
+            if event.inaxes is self.ax_mag:
+                new_freq = np.argmin(np.abs(event.xdata - self.chan_freqs[:, self.plot_index, 0] / 10 ** 6))
+            else:
+                # distance in units of the axis ranges so I and Q count equally
+                i_min, i_max = self.ax_iq.get_xlim()
+                q_min, q_max = self.ax_iq.get_ylim()
+                di = (self.Is[:, self.plot_index, 0] - event.xdata) / (i_max - i_min)
+                dq = (self.Qs[:, self.plot_index, 0] - event.ydata) / (q_max - q_min)
+                new_freq = np.argmin(di ** 2 + dq ** 2)
+            if self.verbose:
+                print("overriding point selection", self.chan_freqs[new_freq, self.plot_index, 0])
+            if (self.res_index_override == self.plot_index).any():
+                replace_index = np.argwhere(self.res_index_override == self.plot_index)[0][0]
+                self.override_freq_index[replace_index] = int(new_freq)
+            else:
+                self.res_index_override = np.append(self.res_index_override, int(self.plot_index))
+                self.override_freq_index = np.append(self.override_freq_index, int(new_freq))
+            self.update_min_index()
+            self.refresh_plot()
 
     def make_pdf(self, filename):
         pdf_pages = PdfPages(filename)
