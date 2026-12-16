@@ -1,10 +1,12 @@
 '''
 Cryo-con Model 22C temperature controller (e.g. for a blackbody).
 
-It can be connected by GPIB, by USB (a serial port emulator) or by Ethernet; pass the matching address:
+It can be connected by Ethernet (the default, our unit is at 192.168.1.5), GPIB or USB (a serial port
+emulator); pass the matching address:
+    temp_control()                              # Ethernet, 192.168.1.5
+    temp_control("192.168.0.50")                # Ethernet: raw socket on port 5000
     temp_control("GPIB0::12::INSTR")            # GPIB, address 12
     temp_control("/dev/ttyUSB0")                # USB/RS-232 (ASRL/dev/ttyUSB0::INSTR also works), baud_rate 9600
-    temp_control("192.168.0.50")                # Ethernet: raw socket on port 5000
     temp_control("TCPIP::192.168.0.50::5000::SOCKET")
 
 get_temp() reads input `channel` and set_temp() sets the setpoint of control loop `loop`. Temperatures are in
@@ -33,7 +35,7 @@ def _to_float(reply):
 
 class temp_control(object):
 
-    def __init__(self, address = 'GPIB0::12::INSTR', channel = 'A', loop = 1, max_temp = None,
+    def __init__(self, address = '192.168.1.5', channel = 'A', loop = 1, max_temp = None,
                  baud_rate = 9600, timeout = 5, resource_manager = None):
         '''
         address: GPIB/serial/TCPIP resource name, serial device path or IP address (see module docstring)
@@ -52,6 +54,7 @@ class temp_control(object):
             # the USB port is a serial port emulator, line feed terminated
             kwargs.update(baud_rate = baud_rate, read_termination = "\n", write_termination = "\n")
         elif name.endswith("SOCKET"):
+            # replies end in "\r\n": read to the "\n", query() strips the "\r"
             kwargs.update(read_termination = "\n", write_termination = "\n")
         self.obj1 = rm.open_resource(name, **kwargs)
 
